@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="robots" content="noindex,nofollow,noarchive" />
+<title>van Dijk Family Archive</title>
+<style>
+  :root { --bg:#121315; --panel:#17181a; --card:#202226; --border:#2e3036; --text:#eceef2; --muted:#9aa0aa; --accent:#3b82f6; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; background:var(--bg); color:var(--text); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  body { display:flex; flex-direction:column; }
+  .hidden, [hidden] { display:none !important; }
+
+  #gate { flex:1; display:flex; align-items:center; justify-content:center; padding:24px; }
+  .box { width:min(420px, 100%); background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:28px 26px; box-shadow:0 20px 50px rgba(0,0,0,.55); }
+  .lock-icon { width:44px; height:44px; border-radius:10px; background:#1d2536; border:1px solid #2f4266; display:flex; align-items:center; justify-content:center; font-size:20px; margin-bottom:14px; }
+  h1 { margin:0 0 6px; font-size:19px; font-weight:650; }
+  .sub { margin:0 0 18px; color:var(--muted); font-size:13px; }
+  label { display:block; font-size:12px; color:#cbd5e1; margin-bottom:6px; font-weight:500; }
+  input[type=password], input[type=text] { width:100%; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:10px 12px; font-size:15px; outline:none; }
+  input:focus { border-color:var(--accent); }
+  .row { display:flex; align-items:center; justify-content:space-between; margin:12px 0 16px; font-size:12.5px; color:var(--muted); }
+  .row label { display:inline-flex; align-items:center; gap:6px; margin:0; cursor:pointer; color:var(--muted); font-weight:400; }
+  button.primary { width:100%; background:#1d4ed8; color:#fff; border:1px solid #3b82f6; border-radius:8px; padding:10px 14px; font-size:14.5px; font-weight:600; cursor:pointer; }
+  button.primary:hover { background:#2563eb; }
+  button.primary:disabled { opacity:.6; cursor:wait; }
+  #err { margin-top:12px; color:#fca5a5; font-size:12.5px; min-height:18px; }
+  #status { margin-top:8px; color:#93c5fd; font-size:12.5px; min-height:18px; }
+  .foot { margin-top:14px; padding-top:12px; border-top:1px solid var(--border); color:var(--muted); font-size:11.5px; }
+
+  #app { flex:1; display:flex; flex-direction:column; min-height:0; }
+  #topbar { background:#111214; border-bottom:1px solid var(--border); padding:6px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+  .tb-brand { font-size:13px; font-weight:650; color:#cbd5e1; display:flex; align-items:center; gap:8px; }
+  .tb-nav { display:flex; gap:6px; align-items:center; }
+  .tb-btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:7px; padding:4px 11px; font-size:12.5px; cursor:pointer; }
+  .tb-btn:hover { border-color:#64748b; }
+  .tb-btn.active { background:#1d4ed8; border-color:#3b82f6; font-weight:600; }
+  #frame { flex:1; width:100%; border:0; background:#121315; }
+</style>
+</head>
+<body>
+<div id="gate">
+  <div class="box">
+    <div class="lock-icon">🔒</div>
+    <h1>van Dijk Family Archive</h1>
+    <p class="sub">This private family genealogy archive is end-to-end encrypted in your browser. Enter the family passphrase to unlock the interactive pedigree tree, map timeline, and primary records.</p>
+    <form id="form">
+      <label for="pw">Family passphrase</label>
+      <input id="pw" type="password" autocomplete="current-password" placeholder="Enter passphrase..." required autofocus />
+      <div class="row">
+        <label><input type="checkbox" id="rem" checked /> Remember on this device</label>
+        <label><input type="checkbox" id="show" /> Show</label>
+      </div>
+      <button id="go" class="primary" type="submit">Unlock Archive</button>
+    </form>
+    <div id="status"></div>
+    <div id="err"></div>
+    <div class="foot">AES-256-GCM · PBKDF2-SHA256 · Decrypted locally in your browser (never sent to a server).</div>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <div id="topbar">
+    <div class="tb-brand"><span>🔐</span><span id="tb-title">van Dijk Family Archive</span></div>
+    <div class="tb-nav">
+      <button id="nav-tree" class="tb-btn">🌳 Pedigree Tree</button>
+      <button id="nav-atlas" class="tb-btn">🗺 Map &amp; Timeline Atlas</button>
+      <button id="nav-lock" class="tb-btn" title="Lock & clear saved passphrase">🔒 Lock</button>
+    </div>
+  </div>
+  <iframe id="frame" title="Genealogy Archive"></iframe>
+</div>
+
+<script>
+const STORAGE_KEY = "genealogy_vault_pw_" + location.pathname;
+let cryptoKey = null;
+let manifest = null;
+const blobCache = new Map();
+const pageCache = new Map();
+let activePage = "atlas.html";
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return arr;
+}
+
+async function deriveKey(passphrase, meta) {
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey("raw", enc.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: b64ToBytes(meta.salt), iterations: meta.iter, hash: "SHA-256" },
+    baseKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["decrypt"]
+  );
+}
+
+async function decryptBlob(url, key) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("Failed to fetch " + url);
+  const raw = new Uint8Array(await res.arrayBuffer());
+  const iv = raw.slice(0, 12);
+  const ct = raw.slice(12);
+  return crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct);
+}
+
+async function getDecryptedAssetUrl(relPath) {
+  if (blobCache.has(relPath)) return blobCache.get(relPath);
+  const entry = manifest.files[relPath];
+  if (!entry) return relPath;
+  const buf = await decryptBlob(entry.blob, cryptoKey);
+  const url = URL.createObjectURL(new Blob([buf], { type: entry.mime }));
+  blobCache.set(relPath, url);
+  return url;
+}
+
+async function buildDecryptedPageUrl(pageName) {
+  if (pageCache.has(pageName)) return pageCache.get(pageName);
+  const entry = manifest.files[pageName];
+  const buf = await decryptBlob(entry.blob, cryptoKey);
+  let html = new TextDecoder().decode(buf);
+
+  // Decrypt all referenced evidence/* files in parallel and rewrite to same-origin blob: URLs
+  const refs = Object.keys(manifest.files).filter(k => k.startsWith("evidence/") && html.includes(k));
+  const pairs = await Promise.all(refs.map(async k => [k, await getDecryptedAssetUrl(k)]));
+  for (const [orig, blobUrl] of pairs) {
+    html = html.split(orig).join(blobUrl);
+  }
+
+  // Rewrite internal cross-links (tree.html <-> atlas.html) to switch via parent shell!
+  const bridge = '<script>document.addEventListener("click", function(e){ var a = e.target.closest("a[href]"); if(!a) return; var h = a.getAttribute("href"); if(h === "tree.html" || h === "atlas.html"){ e.preventDefault(); parent.postMessage({ switchPage: h }, "*"); } });<\/script>';
+  html = html.replace("</body>", bridge + "</body>");
+
+  const url = URL.createObjectURL(new Blob([html], { type: "text/html; charset=utf-8" }));
+  pageCache.set(pageName, url);
+  return url;
+}
+
+async function showPage(pageName) {
+  activePage = pageName;
+  document.getElementById("nav-tree").classList.toggle("active", pageName === "tree.html");
+  document.getElementById("nav-atlas").classList.toggle("active", pageName === "atlas.html");
+  const url = await buildDecryptedPageUrl(pageName);
+  document.getElementById("frame").src = url;
+}
+
+window.addEventListener("message", (e) => {
+  if (e.data && (e.data.switchPage === "tree.html" || e.data.switchPage === "atlas.html")) {
+    showPage(e.data.switchPage);
+  }
+});
+
+async function unlock(passphrase, remember) {
+  const btn = document.getElementById("go");
+  const err = document.getElementById("err");
+  const st = document.getElementById("status");
+  err.textContent = "";
+  st.textContent = "Deriving key & verifying passphrase...";
+  btn.disabled = true;
+  try {
+    const meta = await (await fetch("vault/meta.json")).json();
+    const key = await deriveKey(passphrase.trim(), meta);
+    const manBuf = await decryptBlob("vault/manifest.bin", key);
+    manifest = JSON.parse(new TextDecoder().decode(manBuf));
+    cryptoKey = key;
+
+    if (remember) localStorage.setItem(STORAGE_KEY, passphrase.trim());
+    else { localStorage.removeItem(STORAGE_KEY); sessionStorage.setItem(STORAGE_KEY, passphrase.trim()); }
+
+    st.textContent = "Decrypting archive & primary scans...";
+    const startPage = location.hash === "#tree" ? "tree.html" : "atlas.html";
+    await showPage(startPage);
+    document.getElementById("gate").hidden = true;
+    document.getElementById("app").hidden = false;
+    // Pre-warm the other view in the background
+    buildDecryptedPageUrl(startPage === "atlas.html" ? "tree.html" : "atlas.html").catch(() => {});
+  } catch (e) {
+    err.textContent = "Incorrect passphrase — please check spelling and try again.";
+    st.textContent = "";
+    localStorage.removeItem(STORAGE_KEY);
+    sessionStorage.removeItem(STORAGE_KEY);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("show").addEventListener("change", (e) => {
+  document.getElementById("pw").type = e.target.checked ? "text" : "password";
+});
+document.getElementById("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  unlock(document.getElementById("pw").value, document.getElementById("rem").checked);
+});
+document.getElementById("nav-tree").onclick = () => showPage("tree.html");
+document.getElementById("nav-atlas").onclick = () => showPage("atlas.html");
+document.getElementById("nav-lock").onclick = () => {
+  localStorage.removeItem(STORAGE_KEY);
+  sessionStorage.removeItem(STORAGE_KEY);
+  location.reload();
+};
+
+// Auto-unlock if passphrase was saved on this device
+const saved = localStorage.getItem(STORAGE_KEY) || sessionStorage.getItem(STORAGE_KEY);
+if (saved) {
+  document.getElementById("pw").value = saved;
+  unlock(saved, Boolean(localStorage.getItem(STORAGE_KEY)));
+}
+</script>
+</body>
+</html>
